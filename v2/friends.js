@@ -47,9 +47,9 @@ panel.innerHTML = `
   <div class="frow" style="margin-top:8px"><button id="fRegister">新規登録</button><button class="secondary" id="fLogin">ログイン</button><button class="secondary" id="fGoogle">Googleでログイン</button></div>
 </div>
 <div id="fAccount" class="fhidden">
-  <div class="fcard"><b id="fCurrentName"></b><div class="fmuted" id="fCurrentEmail"></div><div class="frow" style="margin-top:8px"><input id="fEditName" placeholder="公開表示名"><button id="fSaveProfile">名前を保存</button><button class="secondary" id="fLogout">ログアウト</button></div></div>
+  <div class="fcard"><b id="fCurrentName"></b><div class="fmuted" id="fCurrentEmail"></div><div class="fmuted">ユーザーID：<span id="fMyUid"></span>（ID検索でフレンド追加できます）</div><div class="frow" style="margin-top:8px"><input id="fEditName" placeholder="公開表示名"><button id="fSaveProfile">名前を保存</button><button class="secondary" id="fLogout">ログアウト</button></div></div>
   <div class="fsection">
-    <h3>ユーザー検索</h3><div class="frow"><input id="fSearch" placeholder="表示名で検索"><button id="fSearchBtn">検索</button></div><div id="fSearchResults"></div>
+    <h3>ユーザー検索</h3><div class="frow"><input id="fSearch" placeholder="表示名またはユーザーIDで検索"><button id="fSearchBtn">検索</button></div><div id="fSearchResults"></div>
   </div>
   <div class="fsection"><h3>フレンド申請</h3><div id="fIncoming"></div><div id="fOutgoing"></div><h3>フレンド一覧</h3><div id="fFriends"></div></div>
   <div class="fsection">
@@ -111,7 +111,7 @@ async function publishCards(){
   return n;
 }
 async function getRequests(field,uid,coll="friendRequests"){
-  const q=query(collection(db,coll),where(field,"==",uid),orderBy("createdAt","desc"),limit(50));
+  const q=query(collection(db,coll),where(field,"==",uid),limit(50));
   return (await getDocs(q)).docs.map(d=>({id:d.id,...d.data()}));
 }
 async function getFriends(){
@@ -140,7 +140,7 @@ async function searchUsers(){
   const q=query(collection(db,"users"),orderBy("displayNameLower"),where("displayNameLower",">=",term),where("displayNameLower","<=",term+"\uf8ff"),limit(15));
   const docs=(await getDocs(q)).docs.map(d=>d.data()).filter(p=>p.uid!==currentUser.uid);
   const [sent,received]=await Promise.all([getRequests("senderUid",currentUser.uid),getRequests("recipientUid",currentUser.uid)]);
-  const known=new Set([...sent,...received].map(x=>x.senderUid===currentUser.uid?x.recipientUid:x.senderUid));
+  const known=new Set([...sent,...received].filter(x=>["pending","accepted"].includes(x.status)).map(x=>x.senderUid===currentUser.uid?x.recipientUid:x.senderUid));
   $("fSearchResults").innerHTML=docs.length?docs.map(p=>'<div class="fcard"><b>'+esc(p.displayName||"ユーザー")+'</b><div class="fmuted">'+esc(p.bio||"")+'</div>'+(known.has(p.uid)?'<div class="fstatus">申請済み、またはフレンドです</div>':'<button data-f-add="'+esc(p.uid)+'">フレンド申請</button>')+'</div>').join(""):'<div class="fmuted">ユーザーが見つかりません。</div>';
 }
 panel.addEventListener("click",async e=>{
@@ -175,7 +175,7 @@ if(firebaseConfigured){
   onAuthStateChanged(auth,async user=>{
    currentUser=user;
    $("fAuth").classList.toggle("fhidden",!!user);$("fAccount").classList.toggle("fhidden",!user);
-   if(user){try{const p=await ensureProfile(user);$("fCurrentName").textContent=p.displayName||"ユーザー";$("fCurrentEmail").textContent="ログイン中（メールアドレスは非公開）";$("fEditName").value=p.displayName||"";await syncMyCards();await loadSocial();}catch(e){showError(e);}}
+   if(user){try{const p=await ensureProfile(user);$("fCurrentName").textContent=p.displayName||"ユーザー";$("fCurrentEmail").textContent="ログイン中（メールアドレスは非公開）";$("fMyUid").textContent=user.uid;$("fEditName").value=p.displayName||"";await syncMyCards();await loadSocial();}catch(e){showError(e);}}
    else{notice("ログインするとフレンド機能を利用できます。");friendCache=[];}
   });
   const originalSet=localStorage.setItem.bind(localStorage);

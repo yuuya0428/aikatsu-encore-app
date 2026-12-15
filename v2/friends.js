@@ -97,9 +97,9 @@ async function ensureProfile(user, displayName=""){
   }
   return (await getDoc(ref)).data();
 }
-async function publishCards(){
+async function publishCards(ids=null){
   requireAuth();
-  const cards=cardList(), own=localState(), batch=writeBatch(db);
+  const cards=cardList().filter(c=>!ids||ids.includes(String(c.id))), own=localState(), batch=writeBatch(db);
   let n=0;
   for(const c of cards){
     const v=own[c.id]||{}, ref=doc(db,"cardCollections",currentUser.uid,"cards",String(c.id).replaceAll("/","_"));
@@ -165,13 +165,21 @@ $("fLogout").onclick=()=>signOut(auth).catch(showError);
 $("fSaveProfile").onclick=async()=>{try{requireAuth();const name=$("fEditName").value.trim().slice(0,30);if(!name)throw new Error("表示名を入力してください。");await setDoc(profileRef(currentUser.uid),{displayName:name,displayNameLower:name.toLowerCase(),updatedAt:serverTimestamp(),searchTerms:[...new Set(name.toLowerCase().split(/\s+/))]},{merge:true});await updateProfile(currentUser,{displayName:name});$("fCurrentName").textContent=name;notice("プロフィールを保存しました。");}catch(e){showError(e);}};
 $("fSearchBtn").onclick=()=>searchUsers().catch(showError);
 $("fTradeSend").onclick=async()=>{try{requireAuth();const to=$("fTradeFriend").value,cardNo=$("fTradeCard").value.trim(),message=$("fTradeMessage").value.trim();if(!to)throw new Error("フレンドを選択してください。");if(message.length>1000)throw new Error("相談文は1000文字以内にしてください。");await addDoc(collection(db,"tradeRequests"),{senderUid:currentUser.uid,recipientUid:to,status:"pending",cardNo:cardNo.slice(0,30),message,createdAt:serverTimestamp()});$("fTradeCard").value="";$("fTradeMessage").value="";notice("交換相談を送信しました。所持数は変更されていません。");await loadSocial();}catch(e){showError(e);}};
-async function syncMyCards(){
+async function syncMyCards(ids=null){
  if(!currentUser||!firebaseConfigured)return;
- try{const n=await publishCards();notice("ログイン中：カード情報を公開同期しました（"+n+"枚）。");}
+ try{const n=await publishCards(ids);notice("ログイン中：カード情報を公開同期しました（"+n+"枚）。");}
  catch(e){console.warn("カード同期エラー",e);notice("ログイン中ですがカード同期に失敗しました："+(e.message||"権限を確認してください"),true);}
 }
-let syncTimer;
-function scheduleSync(){clearTimeout(syncTimer);syncTimer=setTimeout(()=>syncMyCards(),1200);}
+let syncTimer, pendingSyncIds=new Set(), fullSyncPending=false;
+function scheduleSync(ids=null){
+ if(ids===null)fullSyncPending=true;else ids.forEach(id=>pendingSyncIds.add(id));
+ clearTimeout(syncTimer);
+ syncTimer=setTimeout(()=>{
+  const idsToSync=fullSyncPending?null:[...pendingSyncIds];
+  pendingSyncIds=new Set();fullSyncPending=false;
+  if(idsToSync===null||idsToSync.length)syncMyCards(idsToSync);
+ },1200);
+}
 if(firebaseConfigured){
  try{
   const app=initializeApp(firebaseConfig);auth=getAuth(app);db=getFirestore(app);
@@ -181,8 +189,17 @@ if(firebaseConfigured){
    if(user){try{const p=await ensureProfile(user);$("fCurrentName").textContent=p.displayName||"ユーザー";$("fCurrentEmail").textContent="ログイン中（メールアドレスは非公開）";$("fMyUid").textContent=user.uid;$("fEditName").value=p.displayName||"";await syncMyCards();await loadSocial();}catch(e){showError(e);}}
    else{notice("ログインするとフレンド機能を利用できます。");friendCache=[];}
   });
-  const originalSet=localStorage.setItem.bind(localStorage);
-  localStorage.setItem=(k,v)=>{originalSet(k,v);if(k===stateKey)scheduleSync();};
+  const originalSet=Storage.prototype.setItem;
+  Storage.prototype.setItem=function(k,v){
+   if(k!==stateKey){return originalSet.call(this,k,v);}
+   let before={},after={};
+   try{before=JSON.parse(this.getItem(k)||"{}")||{};}catch{}
+   try{after=JSON.parse(String(v)||"{}")||{};}catch{}
+   const ids=[...new Set([...Object.keys(before),...Object.keys(after)])].filter(id=>JSON.stringify(before[id]||{})!==JSON.stringify(after[id]||{}));
+   const result=originalSet.call(this,k,v);
+   if(ids.length)scheduleSync(ids);
+   return result;
+  };
   window.addEventListener("focus",()=>{if(currentUser)scheduleSync();});
   window.addEventListener("aikatsu-state-updated",()=>scheduleSync());
  }catch(e){showError(e);}

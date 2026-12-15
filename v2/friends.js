@@ -135,10 +135,18 @@ async function loadSocial(){
   $("fTrades").innerHTML=trades.length?trades.map(x=>'<div class="fcard"><b>'+esc(x.cardNo||"カード交換相談")+'</b><div class="fmuted">'+(x.senderUid===currentUser.uid?"自分から":"相手から")+' ・ '+esc(x.status)+'</div><div>'+esc(x.message||"")+'</div>'+(x.status==="pending"?'<div class="frow">'+(x.recipientUid===currentUser.uid?'<button data-t-accept="'+x.id+'">相談を受ける</button><button class="secondary" data-t-decline="'+x.id+'">辞退</button>':'<button class="secondary" data-t-cancel="'+x.id+'">取り消す</button>')+'</div>':'')+'</div>').join(""):'<div class="fmuted">交換相談はまだありません。</div>';
 }
 async function searchUsers(){
-  requireAuth();const term=$("fSearch").value.trim().toLowerCase();
+  requireAuth();const term=$("fSearch").value.trim();
   if(term.length<1){$("fSearchResults").innerHTML='<div class="fmuted">表示名を入力してください。</div>';return;}
-  const q=query(collection(db,"users"),orderBy("displayNameLower"),where("displayNameLower",">=",term),where("displayNameLower","<=",term+"\uf8ff"),limit(15));
-  const docs=(await getDocs(q)).docs.map(d=>d.data()).filter(p=>p.uid!==currentUser.uid);
+  let docs=[];
+  if(term.length>=20){
+    const exact=await getDoc(profileRef(term));
+    docs=exact.exists()?[exact.data()]:[];
+  }else{
+    const lower=term.toLowerCase();
+    const q=query(collection(db,"users"),orderBy("displayNameLower"),where("displayNameLower",">=",lower),where("displayNameLower","<=",lower+"\\uf8ff"),limit(15));
+    docs=(await getDocs(q)).docs.map(d=>d.data());
+  }
+  docs=docs.filter(p=>p.uid!==currentUser.uid);
   const [sent,received]=await Promise.all([getRequests("senderUid",currentUser.uid),getRequests("recipientUid",currentUser.uid)]);
   const known=new Set([...sent,...received].filter(x=>["pending","accepted"].includes(x.status)).map(x=>x.senderUid===currentUser.uid?x.recipientUid:x.senderUid));
   $("fSearchResults").innerHTML=docs.length?docs.map(p=>'<div class="fcard"><b>'+esc(p.displayName||"ユーザー")+'</b><div class="fmuted">'+esc(p.bio||"")+'</div>'+(known.has(p.uid)?'<div class="fstatus">申請済み、またはフレンドです</div>':'<button data-f-add="'+esc(p.uid)+'">フレンド申請</button>')+'</div>').join(""):'<div class="fmuted">ユーザーが見つかりません。</div>';

@@ -1,0 +1,100 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isParticipant(data) {
+      return signedIn()
+        && (request.auth.uid == data.senderUid
+          || request.auth.uid == data.recipientUid);
+    }
+
+    // Public profiles: users can search and view profiles.
+    // Only the owner may create or edit their own profile.
+    match /users/{userId} {
+      allow read: if true;
+      allow create: if signedIn()
+        && request.auth.uid == userId
+        && request.resource.data.uid == userId;
+      allow update: if signedIn()
+        && request.auth.uid == userId
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['displayName', 'displayNameLower', 'photoURL',
+                    'bio', 'updatedAt', 'searchTerms']);
+      allow delete: if false;
+    }
+
+    // Public card collection. Each user owns their own card documents.
+    match /cardCollections/{userId}/cards/{cardId} {
+      allow read: if true;
+      allow create, update: if signedIn()
+        && request.auth.uid == userId;
+      allow delete: if signedIn()
+        && request.auth.uid == userId;
+    }
+
+    // Friend requests: sender creates; recipient accepts/rejects;
+    // sender can cancel a pending request.
+    match /friendRequests/{requestId} {
+      allow read: if isParticipant(resource.data);
+      allow create: if signedIn()
+        && request.resource.data.senderUid == request.auth.uid
+        && request.resource.data.recipientUid is string
+        && request.resource.data.recipientUid != request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.createdAt is timestamp;
+      allow update: if isParticipant(resource.data)
+        && request.resource.data.senderUid == resource.data.senderUid
+        && request.resource.data.recipientUid == resource.data.recipientUid
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['status', 'updatedAt'])
+        && (
+          (request.auth.uid == resource.data.recipientUid
+            && resource.data.status == 'pending'
+            && request.resource.data.status in ['accepted', 'rejected'])
+          ||
+          (request.auth.uid == resource.data.senderUid
+            && resource.data.status == 'pending'
+            && request.resource.data.status == 'cancelled')
+        );
+      allow delete: if isParticipant(resource.data)
+        && resource.data.status != 'accepted';
+    }
+
+    // Trade proposals are discussion records only; they never modify card counts.
+    match /tradeRequests/{tradeId} {
+      allow read: if isParticipant(resource.data);
+      allow create: if signedIn()
+        && request.resource.data.senderUid == request.auth.uid
+        && request.resource.data.recipientUid is string
+        && request.resource.data.recipientUid != request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.message is string
+        && request.resource.data.message.size() <= 1000
+        && request.resource.data.createdAt is timestamp;
+      allow update: if isParticipant(resource.data)
+        && request.resource.data.senderUid == resource.data.senderUid
+        && request.resource.data.recipientUid == resource.data.recipientUid
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['status', 'message', 'updatedAt'])
+        && (
+          (request.auth.uid == resource.data.recipientUid
+            && resource.data.status == 'pending'
+            && request.resource.data.status in ['accepted', 'declined'])
+          ||
+          (request.auth.uid == resource.data.senderUid
+            && resource.data.status == 'pending'
+            && request.resource.data.status == 'cancelled')
+          ||
+          (isParticipant(resource.data)
+            && resource.data.status == 'pending'
+            && request.resource.data.status == 'pending')
+        );
+      allow delete: if isParticipant(resource.data)
+        && resource.data.status != 'accepted';
+    }
+  }
+}

@@ -75,7 +75,7 @@ tabs.addEventListener("click", e => {
   if (b.dataset.tab === "friends") {
     e.preventDefault(); e.stopImmediatePropagation();
     tabs.querySelectorAll(".tab").forEach(x => x.classList.toggle("active", x === b));
-    ["cardsView","coordsView","mycoordsView"].forEach(id => { const el=$(id); if(el) el.hidden=true; });
+    ["cardsView","coordsView","mycoordsView","binderView"].forEach(id => { const el=$(id); if(el) el.hidden=true; });
     panel.hidden=false;
     loadSocial().catch(showError);
   } else panel.hidden=true;

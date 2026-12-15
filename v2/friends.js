@@ -137,15 +137,10 @@ async function loadSocial(){
 async function searchUsers(){
   requireAuth();const term=$("fSearch").value.trim();
   if(term.length<1){$("fSearchResults").innerHTML='<div class="fmuted">表示名を入力してください。</div>';return;}
-  let docs=[];
-  if(term.length>=20){
-    const exact=await getDoc(profileRef(term));
-    docs=exact.exists()?[exact.data()]:[];
-  }else{
-    const lower=term.toLowerCase();
-    const q=query(collection(db,"users"),orderBy("displayNameLower"),where("displayNameLower",">=",lower),where("displayNameLower","<=",lower+"\uf8ff"),limit(15));
-    docs=(await getDocs(q)).docs.map(d=>d.data());
-  }
+  const lower=term.toLowerCase();
+  const q=query(collection(db,"users"),orderBy("displayNameLower"),where("displayNameLower",">=",lower),where("displayNameLower","<=",lower+"\uf8ff"),limit(15));
+  let docs=(await getDocs(q)).docs.map(d=>d.data());
+  if(term.length>=20){const exact=await getDoc(profileRef(term));if(exact.exists()&&!docs.some(p=>p.uid===term))docs.push(exact.data());}
   docs=docs.filter(p=>p.uid!==currentUser.uid);
   const [sent,received]=await Promise.all([getRequests("senderUid",currentUser.uid),getRequests("recipientUid",currentUser.uid)]);
   const known=new Set([...sent,...received].filter(x=>["pending","accepted"].includes(x.status)).map(x=>x.senderUid===currentUser.uid?x.recipientUid:x.senderUid));

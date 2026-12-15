@@ -143,7 +143,7 @@ async function searchUsers(){
     docs=exact.exists()?[exact.data()]:[];
   }else{
     const lower=term.toLowerCase();
-    const q=query(collection(db,"users"),orderBy("displayNameLower"),where("displayNameLower",">=",lower),where("displayNameLower","<=",lower+"\\uf8ff"),limit(15));
+    const q=query(collection(db,"users"),orderBy("displayNameLower"),where("displayNameLower",">=",lower),where("displayNameLower","<=",lower+"\uf8ff"),limit(15));
     docs=(await getDocs(q)).docs.map(d=>d.data());
   }
   docs=docs.filter(p=>p.uid!==currentUser.uid);

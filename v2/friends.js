@@ -94,7 +94,7 @@ async function ensureProfile(user, displayName=""){
     await setDoc(ref,{displayName:name,displayNameLower:name.toLowerCase(),updatedAt:serverTimestamp(),searchTerms:[...new Set([...oldTerms,...name.toLowerCase().split(/\s+/)])]},{merge:true});
   }
   let profile=(await getDoc(ref)).data();
-  let marker=(profile.searchTerms||[]).find(x=>/^id:\\d{6}$/.test(x));
+  let marker=(profile.searchTerms||[]).find(x=>/^id:\d{6}$/.test(x));
   if(!marker){
     for(let attempt=0;attempt<12;attempt++){
       const candidate=String(Math.floor(100000+Math.random()*900000));
@@ -154,18 +154,18 @@ async function searchUsers(){
   if(term.length<1){$("fSearchResults").innerHTML='<div class="fmuted">表示名または6桁の数字IDを入力してください。</div>';return;}
   const lower=term.toLowerCase();
   let docs=[];
-  if(/^\\d{6}$/.test(term)){
+  if(/^\d{6}$/.test(term)){
     const byId=await getDocs(query(collection(db,"users"),where("searchTerms","array-contains","id:"+term),limit(5)));
     docs=byId.docs.map(d=>d.data());
   }else{
-    const q=query(collection(db,"users"),orderBy("displayNameLower"),where("displayNameLower",">=",lower),where("displayNameLower","<=",lower+"\\uf8ff"),limit(15));
+    const q=query(collection(db,"users"),orderBy("displayNameLower"),where("displayNameLower",">=",lower),where("displayNameLower","<=",lower+"\uf8ff"),limit(15));
     docs=(await getDocs(q)).docs.map(d=>d.data());
   }
   if(term.length>=20){const exact=await getDoc(profileRef(term));if(exact.exists()&&!docs.some(p=>p.uid===term))docs.push(exact.data());}
   docs=docs.filter(p=>p.uid!==currentUser.uid);
   const [sent,received]=await Promise.all([getRequests("senderUid",currentUser.uid),getRequests("recipientUid",currentUser.uid)]);
   const known=new Set([...sent,...received].filter(x=>["pending","accepted"].includes(x.status)).map(x=>x.senderUid===currentUser.uid?x.recipientUid:x.senderUid));
-  $("fSearchResults").innerHTML=docs.length?docs.map(p=>{const id=(p.searchTerms||[]).find(x=>/^id:\\d{6}$/.test(x))?.slice(3)||"未発行";return '<div class="fcard"><b>'+esc(p.displayName||"ユーザー")+'</b><div class="fmuted">ユーザーID：'+esc(id)+'</div><div class="fmuted">'+esc(p.bio||"")+'</div>'+(known.has(p.uid)?'<div class="fstatus">申請済み、またはフレンドです</div>':'<button data-f-add="'+esc(p.uid)+'">フレンド申請</button>')+'</div>';}).join(""):'<div class="fmuted">ユーザーが見つかりません。</div>';
+  $("fSearchResults").innerHTML=docs.length?docs.map(p=>{const id=(p.searchTerms||[]).find(x=>/^id:\d{6}$/.test(x))?.slice(3)||"未発行";return '<div class="fcard"><b>'+esc(p.displayName||"ユーザー")+'</b><div class="fmuted">ユーザーID：'+esc(id)+'</div><div class="fmuted">'+esc(p.bio||"")+'</div>'+(known.has(p.uid)?'<div class="fstatus">申請済み、またはフレンドです</div>':'<button data-f-add="'+esc(p.uid)+'">フレンド申請</button>')+'</div>';}).join(""):'<div class="fmuted">ユーザーが見つかりません。</div>';
 }
 panel.addEventListener("click",async e=>{
  const b=e.target.closest("button");if(!b||busy)return;busy=true;b.disabled=true;

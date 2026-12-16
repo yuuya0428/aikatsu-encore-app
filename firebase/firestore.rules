@@ -1,0 +1,130 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isParticipant(data) {
+      return signedIn()
+        && (request.auth.uid == data.senderUid
+          || request.auth.uid == data.recipientUid);
+    }
+
+    // Public profiles. Never store email addresses or secrets in this document.
+    // Only the owner may create or edit their own profile.
+    match /users/{userId} {
+      allow read: if true;
+      allow create: if signedIn()
+        && request.auth.uid == userId
+        && request.resource.data.uid == userId
+        && request.resource.data.keys().hasOnly([
+          'uid', 'displayName', 'displayNameLower', 'photoURL',
+          'bio', 'createdAt', 'updatedAt', 'searchTerms'
+        ])
+        && request.resource.data.displayName is string
+        && request.resource.data.displayName.size() <= 30
+        && request.resource.data.displayNameLower is string
+        && request.resource.data.createdAt is timestamp;
+      allow update: if signedIn()
+        && request.auth.uid == userId
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['displayName', 'displayNameLower', 'photoURL',
+                    'bio', 'updatedAt', 'searchTerms'])
+        && request.resource.data.displayName is string
+        && request.resource.data.displayName.size() <= 30
+        && request.resource.data.displayNameLower is string;
+      allow delete: if false;
+    }
+
+    // Public card collection. Only the owner may publish or change their own cards.
+    match /cardCollections/{userId}/cards/{cardId} {
+      allow read: if true;
+      allow create, update: if signedIn()
+        && request.auth.uid == userId
+        && request.resource.data.keys().hasOnly([
+          'cardId', 'cardNo', 'name', 'brand', 'type', 'category',
+          'rarity', 'have', 'want', 'updatedAt'
+        ])
+        && request.resource.data.cardId is string
+        && request.resource.data.cardNo is string
+        && request.resource.data.name is string
+        && request.resource.data.have is int
+        && request.resource.data.have >= 0
+        && request.resource.data.have <= 9999
+        && request.resource.data.want is bool
+        && request.resource.data.updatedAt is timestamp;
+      allow delete: if signedIn()
+        && request.auth.uid == userId;
+    }
+
+    // Friend requests: sender creates; recipient accepts/rejects;
+    // sender can cancel a pending request.
+    match /friendRequests/{requestId} {
+      allow read: if isParticipant(resource.data);
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly([
+          'senderUid', 'recipientUid', 'status', 'createdAt'
+        ])
+        && request.resource.data.senderUid == request.auth.uid
+        && request.resource.data.recipientUid is string
+        && request.resource.data.recipientUid != request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.createdAt is timestamp;
+      allow update: if isParticipant(resource.data)
+        && request.resource.data.senderUid == resource.data.senderUid
+        && request.resource.data.recipientUid == resource.data.recipientUid
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['status', 'updatedAt'])
+        && (
+          (request.auth.uid == resource.data.recipientUid
+            && resource.data.status == 'pending'
+            && request.resource.data.status in ['accepted', 'rejected'])
+          ||
+          (request.auth.uid == resource.data.senderUid
+            && resource.data.status == 'pending'
+            && request.resource.data.status == 'cancelled')
+        );
+      allow delete: if isParticipant(resource.data)
+        && resource.data.status != 'accepted';
+    }
+
+    // Trade proposals are discussion records only; they never modify card counts.
+    match /tradeRequests/{tradeId} {
+      allow read: if isParticipant(resource.data);
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly([
+          'senderUid', 'recipientUid', 'status', 'cardNo', 'message', 'createdAt'
+        ])
+        && request.resource.data.senderUid == request.auth.uid
+        && request.resource.data.recipientUid is string
+        && request.resource.data.recipientUid != request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.cardNo is string
+        && request.resource.data.message is string
+        && request.resource.data.message.size() <= 1000
+        && request.resource.data.createdAt is timestamp;
+      allow update: if isParticipant(resource.data)
+        && request.resource.data.senderUid == resource.data.senderUid
+        && request.resource.data.recipientUid == resource.data.recipientUid
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['status', 'message', 'updatedAt'])
+        && (
+          (request.auth.uid == resource.data.recipientUid
+            && resource.data.status == 'pending'
+            && request.resource.data.status in ['accepted', 'declined'])
+          ||
+          (request.auth.uid == resource.data.senderUid
+            && resource.data.status == 'pending'
+            && request.resource.data.status == 'cancelled')
+          ||
+          (isParticipant(resource.data)
+            && resource.data.status == 'pending'
+            && request.resource.data.status == 'pending')
+        );
+      allow delete: if isParticipant(resource.data)
+        && resource.data.status != 'accepted';
+    }
+  }
+}

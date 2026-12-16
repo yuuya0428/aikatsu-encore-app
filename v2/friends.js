@@ -1,0 +1,229 @@
+import { firebaseConfig, firebaseConfigured } from "./firebase-config.js";
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+import {
+  getAuth, onAuthStateChanged, signInAnonymously, updateProfile
+} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+import {
+  getFirestore, doc, setDoc, getDoc, collection, query, where,
+  orderBy, limit, getDocs, addDoc, updateDoc, serverTimestamp,
+  writeBatch
+} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+
+const $ = (id) => document.getElementById(id);
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+const stateKey = "aikatsuEncoreChecklist_v2";
+let auth, db, currentUser = null, busy = false;
+let friendCache = [];
+const panel = document.createElement("section");
+panel.id = "friendsView";
+panel.hidden = true;
+panel.innerHTML = `
+<style>
+#friendsView{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:14px;color:var(--text)}
+#friendsView h2{font-size:18px;margin:2px 0 12px}
+#friendsView h3{font-size:14px;margin:16px 0 8px}
+#friendsView .frow{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+#friendsView input,#friendsView textarea{min-width:0;flex:1;padding:11px;border:1px solid var(--line);border-radius:12px;background:var(--surface2);color:var(--text)}
+#friendsView textarea{width:100%;min-height:76px;resize:vertical}
+#friendsView button{padding:9px 12px;border-radius:12px;background:var(--pink);color:white;font-weight:800}
+#friendsView button.secondary{background:var(--pink2);color:var(--text);border:1px solid var(--line)}
+#friendsView button:disabled{opacity:.5}
+#friendsView .fcard{padding:12px;margin:8px 0;border:1px solid var(--line);border-radius:14px;background:var(--surface2)}
+#friendsView .fmuted{font-size:12px;color:var(--muted)}
+#friendsView .fstatus{font-size:11px;color:var(--muted);margin-top:5px}
+#friendsView .fnotice{padding:11px;border-radius:12px;background:var(--pink2);font-size:12px;margin:10px 0}
+#friendsView .fhidden{display:none}
+#friendsView .fsection{border-top:1px solid var(--line);margin-top:16px;padding-top:12px}
+</style>
+<div class="frow" style="justify-content:space-between"><h2>フレンド</h2><button class="secondary" id="fRefresh">更新</button></div>
+<div id="fNotice" class="fnotice">Firebaseに接続していません。</div>
+<div id="fAuth">
+  <h3>メールアドレス不要で利用できます</h3>
+  <p class="fmuted">この端末用のユーザーIDを自動発行します。表示名を設定して開始してください。</p>
+  <input id="fName" autocomplete="nickname" placeholder="公開する表示名（あとから変更できます）">
+  <div class="frow" style="margin-top:8px"><button id="fRegister">匿名で開始</button></div>
+</div>
+<div id="fAccount" class="fhidden">
+  <div class="fcard"><b id="fCurrentName"></b><div class="fmuted">ユーザーID：<span id="fMyUid"></span>（ID検索でフレンド追加できます）</div><div class="frow" style="margin-top:8px"><input id="fEditName" placeholder="公開表示名"><button id="fSaveProfile">名前を保存</button></div></div>
+  <div class="fsection">
+    <h3>ユーザー検索</h3><div class="frow"><input id="fSearch" placeholder="表示名またはユーザーIDで検索"><button id="fSearchBtn">検索</button></div><div id="fSearchResults"></div>
+  </div>
+  <div class="fsection"><h3>フレンド申請</h3><div id="fIncoming"></div><div id="fOutgoing"></div><h3>フレンド一覧</h3><div id="fFriends"></div></div>
+  <div class="fsection">
+    <h3>カード交換の提案・相談</h3>
+    <div class="fmuted">交換の相談記録だけを送ります。カードの所持数・所持状態は一切変更されません。</div>
+    <div class="frow" style="margin-top:8px"><select id="fTradeFriend" style="flex:1;min-width:0;padding:10px;border-radius:12px;background:var(--surface2);color:var(--text);border:1px solid var(--line)"><option value="">相手を選択</option></select><input id="fTradeCard" placeholder="カード番号（例：E1-01）"></div>
+    <textarea id="fTradeMessage" placeholder="交換について相談したい内容（任意・1000文字以内）" style="margin-top:8px"></textarea>
+    <button id="fTradeSend" style="margin-top:8px">提案を送る</button><div id="fTrades"></div>
+  </div>
+  <div class="fsection"><h3>公開設定</h3><div class="fmuted">プロフィールとカード一覧は全員に公開されます。メールアドレスは公開しません。カード情報の編集は本人だけができます。</div></div>
+</div>`;
+document.querySelector("main").insertBefore(panel, document.querySelector("#cardsView"));
+const tabs = document.querySelector(".tabs");
+const tab = document.createElement("button");
+tab.className = "tab";
+tab.type = "button";
+tab.dataset.tab = "friends";
+tab.textContent = "フレンド";
+tabs.appendChild(tab);
+tabs.addEventListener("click", e => {
+  const b = e.target.closest(".tab");
+  if (!b) return;
+  if (b.dataset.tab === "friends") {
+    e.preventDefault(); e.stopImmediatePropagation();
+    tabs.querySelectorAll(".tab").forEach(x => x.classList.toggle("active", x === b));
+    ["cardsView","coordsView","mycoordsView","binderView"].forEach(id => { const el=$(id); if(el) el.hidden=true; });
+    panel.hidden=false;
+    loadSocial().catch(showError);
+  } else panel.hidden=true;
+}, true);
+
+function notice(msg, error=false){ $("fNotice").textContent=msg; $("fNotice").style.color=error?"#c44":"var(--text)"; }
+function showError(e){ console.error(e); notice(e?.message || "処理に失敗しました。設定と通信状態を確認してください。", true); }
+function requireAuth(){ if(!currentUser) throw new Error("先にログインしてください。"); }
+function localState(){ try{return JSON.parse(localStorage.getItem(stateKey)||"{}")||{};}catch{return{};} }
+function cardList(){ return window.__binderAPI?.cards || []; }
+function profileRef(uid){ return doc(db,"users",uid); }
+async function ensureProfile(user, displayName=""){
+  const ref=profileRef(user.uid), snap=await getDoc(ref);
+  const name=(displayName || user.displayName || "アイカツユーザー").trim().slice(0,30);
+  if(!snap.exists()){
+    await setDoc(ref,{uid:user.uid,displayName:name,displayNameLower:name.toLowerCase(),photoURL:user.photoURL||"",bio:"",searchTerms:[...new Set(name.toLowerCase().split(/\s+/))],createdAt:serverTimestamp(),updatedAt:serverTimestamp()});
+  } else if(displayName && snap.data().displayName!==name){
+    await setDoc(ref,{displayName:name,displayNameLower:name.toLowerCase(),updatedAt:serverTimestamp(),searchTerms:[...new Set(name.toLowerCase().split(/\s+/))]},{merge:true});
+  }
+  return (await getDoc(ref)).data();
+}
+async function publishCards(ids=null){
+  requireAuth();
+  const cards=cardList().filter(c=>!ids||ids.includes(String(c.id))), own=localState(), batch=writeBatch(db);
+  let n=0;
+  for(const c of cards){
+    const v=own[c.id]||{}, ref=doc(db,"cardCollections",currentUser.uid,"cards",String(c.id).replaceAll("/","_"));
+    batch.set(ref,{cardId:String(c.id),cardNo:String(c.no||c.id),name:String(c.name||""),brand:String(c.brand||""),type:String(c.type||""),category:String(c.category||""),rarity:String(c.rarity||""),have:Math.max(0,Math.min(9999,Number(v.have)||0)),want:v.want===true,updatedAt:serverTimestamp()});
+    n++;
+    if(n%450===0) await batch.commit();
+  }
+  if(n%450!==0) await batch.commit();
+  return n;
+}
+async function getRequests(field,uid,coll="friendRequests"){
+  const q=query(collection(db,coll),where(field,"==",uid),limit(50));
+  return (await getDocs(q)).docs.map(d=>({id:d.id,...d.data()}));
+}
+async function getFriends(){
+  const [sent,received]=await Promise.all([getRequests("senderUid",currentUser.uid),getRequests("recipientUid",currentUser.uid)]);
+  const accepted=[...sent,...received].filter(x=>x.status==="accepted");
+  const ids=[...new Set(accepted.map(x=>x.senderUid===currentUser.uid?x.recipientUid:x.senderUid))];
+  const profiles=await Promise.all(ids.map(async uid=>{const s=await getDoc(profileRef(uid));return s.exists()?s.data():null;}));
+  friendCache=profiles.filter(Boolean);
+  const sel=$("fTradeFriend");sel.innerHTML='<option value="">相手を選択</option>'+friendCache.map(p=>'<option value="'+esc(p.uid)+'">'+esc(p.displayName||"ユーザー")+'</option>').join("");
+  $("fFriends").innerHTML=friendCache.length?friendCache.map(p=>'<div class="fcard"><b>'+esc(p.displayName||"ユーザー")+'</b><div class="fmuted">'+esc(p.bio||"")+'</div><button class="secondary" data-f-view="'+esc(p.uid)+'">公開カードを見る</button><div id="fCards-'+esc(p.uid)+'"></div></div>').join(""):'<div class="fmuted">まだフレンドがいません。</div>';
+}
+async function loadSocial(){
+  if(!currentUser)return;
+  const [sent,received]=await Promise.all([getRequests("senderUid",currentUser.uid),getRequests("recipientUid",currentUser.uid)]);
+  const incoming=received.filter(x=>x.status==="pending"), outgoing=sent.filter(x=>x.status==="pending");
+  $("fIncoming").innerHTML=incoming.length?incoming.map(x=>'<div class="fcard"><b>フレンド申請が届いています</b><div class="fmuted">'+esc(x.senderUid)+'</div><div class="frow"><button data-f-accept="'+x.id+'">承認</button><button class="secondary" data-f-reject="'+x.id+'">拒否</button></div></div>').join(""):'<div class="fmuted">受信した申請はありません。</div>';
+  $("fOutgoing").innerHTML=outgoing.length?outgoing.map(x=>'<div class="fcard"><span class="fmuted">送信済み：'+esc(x.recipientUid)+'</span><button class="secondary" data-f-cancel="'+x.id+'">取り消す</button></div>').join(""):'';
+  await getFriends();
+  const [tradeSent,tradeReceived]=await Promise.all([getRequests("senderUid",currentUser.uid,"tradeRequests"),getRequests("recipientUid",currentUser.uid,"tradeRequests")]);
+  const trades=[...tradeSent,...tradeReceived].sort((a,b)=>(b.createdAt?.seconds||0)-(a.createdAt?.seconds||0));
+  $("fTrades").innerHTML=trades.length?trades.map(x=>'<div class="fcard"><b>'+esc(x.cardNo||"カード交換相談")+'</b><div class="fmuted">'+(x.senderUid===currentUser.uid?"自分から":"相手から")+' ・ '+esc(x.status)+'</div><div>'+esc(x.message||"")+'</div>'+(x.status==="pending"?'<div class="frow">'+(x.recipientUid===currentUser.uid?'<button data-t-accept="'+x.id+'">相談を受ける</button><button class="secondary" data-t-decline="'+x.id+'">辞退</button>':'<button class="secondary" data-t-cancel="'+x.id+'">取り消す</button>')+'</div>':'')+'</div>').join(""):'<div class="fmuted">交換相談はまだありません。</div>';
+}
+async function searchUsers(){
+  requireAuth();const term=$("fSearch").value.trim();
+  if(term.length<1){$("fSearchResults").innerHTML='<div class="fmuted">表示名を入力してください。</div>';return;}
+  const lower=term.toLowerCase();
+  const q=query(collection(db,"users"),orderBy("displayNameLower"),where("displayNameLower",">=",lower),where("displayNameLower","<=",lower+"\uf8ff"),limit(15));
+  let docs=(await getDocs(q)).docs.map(d=>d.data());
+  if(term.length>=20){const exact=await getDoc(profileRef(term));if(exact.exists()&&!docs.some(p=>p.uid===term))docs.push(exact.data());}
+  docs=docs.filter(p=>p.uid!==currentUser.uid);
+  const [sent,received]=await Promise.all([getRequests("senderUid",currentUser.uid),getRequests("recipientUid",currentUser.uid)]);
+  const known=new Set([...sent,...received].filter(x=>["pending","accepted"].includes(x.status)).map(x=>x.senderUid===currentUser.uid?x.recipientUid:x.senderUid));
+  $("fSearchResults").innerHTML=docs.length?docs.map(p=>'<div class="fcard"><b>'+esc(p.displayName||"ユーザー")+'</b><div class="fmuted">'+esc(p.bio||"")+'</div>'+(known.has(p.uid)?'<div class="fstatus">申請済み、またはフレンドです</div>':'<button data-f-add="'+esc(p.uid)+'">フレンド申請</button>')+'</div>').join(""):'<div class="fmuted">ユーザーが見つかりません。</div>';
+}
+panel.addEventListener("click",async e=>{
+ const b=e.target.closest("button");if(!b||busy)return;busy=true;b.disabled=true;
+ try{
+  const d=b.dataset;
+  if(d.fSearchBtn!==undefined) await searchUsers();
+  else if(d.fAdd){await addDoc(collection(db,"friendRequests"),{senderUid:currentUser.uid,recipientUid:d.fAdd,status:"pending",createdAt:serverTimestamp()});notice("フレンド申請を送信しました。");await loadSocial();}
+  else if(d.fAccept||d.fReject||d.fCancel){const id=d.fAccept||d.fReject||d.fCancel;const status=d.fAccept?"accepted":d.fReject?"rejected":"cancelled";await updateDoc(doc(db,"friendRequests",id),{status,updatedAt:serverTimestamp()});await loadSocial();notice("申請を更新しました。");}
+  else if(d.fView){const q=query(collection(db,"cardCollections",d.fView,"cards"),orderBy("cardNo"));const docs=(await getDocs(q)).docs.map(x=>x.data());const el=$("fCards-"+d.fView);if(el)el.innerHTML=docs.length?'<div class="fmuted">公開カード：'+docs.filter(x=>x.have>0).length+'種類所持</div>'+docs.filter(x=>x.have>0).map(x=>'<div class="fmuted">'+esc(x.cardNo)+' '+esc(x.name)+' ×'+Number(x.have)+'</div>').join(""):'<div class="fmuted">公開カードはまだありません。</div>';}
+  else if(d.tAccept||d.tDecline||d.tCancel){const id=d.tAccept||d.tDecline||d.tCancel;const status=d.tAccept?"accepted":d.tDecline?"declined":"cancelled";await updateDoc(doc(db,"tradeRequests",id),{status,updatedAt:serverTimestamp()});await loadSocial();notice("交換相談を更新しました。カード所持数は変更されません。");}
+ }catch(err){showError(err);}finally{busy=false;b.disabled=false;}
+});
+$("fRefresh").onclick=()=>loadSocial().catch(showError);
+$("fRegister").onclick=async()=>{try{const name=$("fName").value.trim().slice(0,30);if(!name)throw new Error("公開する表示名を入力してください。");const cred=auth.currentUser?{user:auth.currentUser}:await signInAnonymously(auth);await updateProfile(cred.user,{displayName:name});await ensureProfile(cred.user,name);notice("この端末でフレンド機能を開始しました。");}catch(e){showError(e);}};
+$("fSaveProfile").onclick=async()=>{try{requireAuth();const name=$("fEditName").value.trim().slice(0,30);if(!name)throw new Error("表示名を入力してください。");await setDoc(profileRef(currentUser.uid),{displayName:name,displayNameLower:name.toLowerCase(),updatedAt:serverTimestamp(),searchTerms:[...new Set(name.toLowerCase().split(/\s+/))]},{merge:true});await updateProfile(currentUser,{displayName:name});$("fCurrentName").textContent=name;notice("プロフィールを保存しました。");}catch(e){showError(e);}};
+$("fSearchBtn").onclick=()=>searchUsers().catch(showError);
+$("fTradeSend").onclick=async()=>{try{requireAuth();const to=$("fTradeFriend").value,cardNo=$("fTradeCard").value.trim(),message=$("fTradeMessage").value.trim();if(!to)throw new Error("フレンドを選択してください。");if(message.length>1000)throw new Error("相談文は1000文字以内にしてください。");await addDoc(collection(db,"tradeRequests"),{senderUid:currentUser.uid,recipientUid:to,status:"pending",cardNo:cardNo.slice(0,30),message,createdAt:serverTimestamp()});$("fTradeCard").value="";$("fTradeMessage").value="";notice("交換相談を送信しました。所持数は変更されていません。");await loadSocial();}catch(e){showError(e);}};
+async function syncMyCards(ids=null){
+ if(!currentUser||!firebaseConfigured)return;
+ try{const n=await publishCards(ids);notice("ログイン中：カード情報を公開同期しました（"+n+"枚）。");}
+ catch(e){console.warn("カード同期エラー",e);notice("ログイン中ですがカード同期に失敗しました："+(e.message||"権限を確認してください"),true);}
+}
+let syncTimer, pendingSyncIds=new Set(), fullSyncPending=false;
+function scheduleSync(ids=null){
+ if(ids===null)fullSyncPending=true;else ids.forEach(id=>pendingSyncIds.add(id));
+ clearTimeout(syncTimer);
+ syncTimer=setTimeout(()=>{
+  const idsToSync=fullSyncPending?null:[...pendingSyncIds];
+  pendingSyncIds=new Set();fullSyncPending=false;
+  if(idsToSync===null||idsToSync.length)syncMyCards(idsToSync);
+ },1200);
+}
+if(firebaseConfigured){
+ try{
+  const app=initializeApp(firebaseConfig);auth=getAuth(app);db=getFirestore(app);
+  let anonymousSignInStarted=false;
+  onAuthStateChanged(auth,async user=>{
+   currentUser=user;
+   if(user){
+    try{
+     const existing=await getDoc(profileRef(user.uid));
+     if(!existing.exists()){
+      $("fAuth").classList.remove("fhidden");
+      $("fAccount").classList.add("fhidden");
+      notice("匿名アカウントを準備しました。公開する表示名を入力してください。");
+      return;
+     }
+     const p=await ensureProfile(user);
+     $("fAuth").classList.add("fhidden");
+     $("fAccount").classList.remove("fhidden");
+     $("fCurrentName").textContent=p.displayName||"ユーザー";
+     $("fMyUid").textContent=user.uid;
+     $("fEditName").value=p.displayName||"";
+     await syncMyCards();
+     await loadSocial();
+    }catch(e){showError(e);}
+   }else{
+    $("fAuth").classList.remove("fhidden");
+    $("fAccount").classList.add("fhidden");
+    notice("匿名アカウントを準備しています…");
+    friendCache=[];
+    if(!anonymousSignInStarted){
+     anonymousSignInStarted=true;
+     signInAnonymously(auth).catch(showError);
+    }
+   }
+  });
+  const originalSet=Storage.prototype.setItem;
+  Storage.prototype.setItem=function(k,v){
+   if(k!==stateKey){return originalSet.call(this,k,v);}
+   let before={},after={};
+   try{before=JSON.parse(this.getItem(k)||"{}")||{};}catch{}
+   try{after=JSON.parse(String(v)||"{}")||{};}catch{}
+   const ids=[...new Set([...Object.keys(before),...Object.keys(after)])].filter(id=>JSON.stringify(before[id]||{})!==JSON.stringify(after[id]||{}));
+   const result=originalSet.call(this,k,v);
+   if(ids.length)scheduleSync(ids);
+   return result;
+  };
+  window.addEventListener("focus",()=>{if(currentUser)scheduleSync();});
+  window.addEventListener("aikatsu-state-updated",()=>scheduleSync());
+ }catch(e){showError(e);}
+}else{
+ notice("Firebase設定が未入力です。firebase-config.js にWebアプリの設定値を入力すると利用できます。",true);
+ ["fRegister","fSearchBtn","fTradeSend","fSaveProfile"].forEach(id=>$(id).disabled=true);
+}

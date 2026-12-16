@@ -180,9 +180,34 @@ if(firebaseConfigured){
   let anonymousSignInStarted=false;
   onAuthStateChanged(auth,async user=>{
    currentUser=user;
-   $("fAuth").classList.toggle("fhidden",!!user);$("fAccount").classList.toggle("fhidden",!user);
-   if(user){try{const p=await ensureProfile(user);$("fCurrentName").textContent=p.displayName||"ユーザー";$("fMyUid").textContent=user.uid;$("fEditName").value=p.displayName||"";await syncMyCards();await loadSocial();}catch(e){showError(e);}}
-   else{notice("匿名アカウントを準備しています…");friendCache=[];if(!anonymousSignInStarted){anonymousSignInStarted=true;signInAnonymously(auth).catch(showError);}}
+   if(user){
+    try{
+     const existing=await getDoc(profileRef(user.uid));
+     if(!existing.exists()){
+      $("fAuth").classList.remove("fhidden");
+      $("fAccount").classList.add("fhidden");
+      notice("匿名アカウントを準備しました。公開する表示名を入力してください。");
+      return;
+     }
+     const p=await ensureProfile(user);
+     $("fAuth").classList.add("fhidden");
+     $("fAccount").classList.remove("fhidden");
+     $("fCurrentName").textContent=p.displayName||"ユーザー";
+     $("fMyUid").textContent=user.uid;
+     $("fEditName").value=p.displayName||"";
+     await syncMyCards();
+     await loadSocial();
+    }catch(e){showError(e);}
+   }else{
+    $("fAuth").classList.remove("fhidden");
+    $("fAccount").classList.add("fhidden");
+    notice("匿名アカウントを準備しています…");
+    friendCache=[];
+    if(!anonymousSignInStarted){
+     anonymousSignInStarted=true;
+     signInAnonymously(auth).catch(showError);
+    }
+   }
   });
   const originalSet=Storage.prototype.setItem;
   Storage.prototype.setItem=function(k,v){

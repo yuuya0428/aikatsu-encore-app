@@ -1,8 +1,7 @@
 import { firebaseConfig, firebaseConfigured } from "./firebase-config.js";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
 import {
-  getAuth, onAuthStateChanged, createUserWithEmailAndPassword,
-  signInWithEmailAndPassword, signOut, updateProfile
+  getAuth, onAuthStateChanged, signInAnonymously, updateProfile
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 import {
   getFirestore, doc, setDoc, getDoc, collection, query, where,
@@ -39,14 +38,13 @@ panel.innerHTML = `
 <div class="frow" style="justify-content:space-between"><h2>フレンド</h2><button class="secondary" id="fRefresh">更新</button></div>
 <div id="fNotice" class="fnotice">Firebaseに接続していません。</div>
 <div id="fAuth">
-  <h3>メールアドレスで登録・ログイン</h3>
-  <input id="fName" autocomplete="nickname" placeholder="公開する表示名（新規登録時）">
-  <input id="fEmail" type="email" autocomplete="email" placeholder="メールアドレス" style="margin-top:8px">
-  <input id="fPassword" type="password" autocomplete="current-password" placeholder="パスワード（6文字以上・Googleアカウント不要）" style="margin-top:8px">
-  <div class="frow" style="margin-top:8px"><button id="fRegister">新規登録</button><button class="secondary" id="fLogin">ログイン</button></div>
+  <h3>メールアドレス不要で利用できます</h3>
+  <p class="fmuted">この端末用のユーザーIDを自動発行します。表示名を設定して開始してください。</p>
+  <input id="fName" autocomplete="nickname" placeholder="公開する表示名（あとから変更できます）">
+  <div class="frow" style="margin-top:8px"><button id="fRegister">匿名で開始</button></div>
 </div>
 <div id="fAccount" class="fhidden">
-  <div class="fcard"><b id="fCurrentName"></b><div class="fmuted" id="fCurrentEmail"></div><div class="fmuted">ユーザーID：<span id="fMyUid"></span>（ID検索でフレンド追加できます）</div><div class="frow" style="margin-top:8px"><input id="fEditName" placeholder="公開表示名"><button id="fSaveProfile">名前を保存</button><button class="secondary" id="fLogout">ログアウト</button></div></div>
+  <div class="fcard"><b id="fCurrentName"></b><div class="fmuted">ユーザーID：<span id="fMyUid"></span>（ID検索でフレンド追加できます）</div><div class="frow" style="margin-top:8px"><input id="fEditName" placeholder="公開表示名"><button id="fSaveProfile">名前を保存</button></div></div>
   <div class="fsection">
     <h3>ユーザー検索</h3><div class="frow"><input id="fSearch" placeholder="表示名またはユーザーIDで検索"><button id="fSearchBtn">検索</button></div><div id="fSearchResults"></div>
   </div>
@@ -88,7 +86,7 @@ function cardList(){ return window.__binderAPI?.cards || []; }
 function profileRef(uid){ return doc(db,"users",uid); }
 async function ensureProfile(user, displayName=""){
   const ref=profileRef(user.uid), snap=await getDoc(ref);
-  const name=(displayName || user.displayName || user.email?.split("@")[0] || "アイカツユーザー").trim().slice(0,30);
+  const name=(displayName || user.displayName || "アイカツユーザー").trim().slice(0,30);
   if(!snap.exists()){
     await setDoc(ref,{uid:user.uid,displayName:name,displayNameLower:name.toLowerCase(),photoURL:user.photoURL||"",bio:"",searchTerms:[...new Set(name.toLowerCase().split(/\s+/))],createdAt:serverTimestamp(),updatedAt:serverTimestamp()});
   } else if(displayName && snap.data().displayName!==name){
@@ -157,9 +155,7 @@ panel.addEventListener("click",async e=>{
  }catch(err){showError(err);}finally{busy=false;b.disabled=false;}
 });
 $("fRefresh").onclick=()=>loadSocial().catch(showError);
-$("fRegister").onclick=async()=>{try{const cred=await createUserWithEmailAndPassword(auth,$("fEmail").value.trim(),$("fPassword").value);const name=$("fName").value.trim();if(name)await updateProfile(cred.user,{displayName:name});await ensureProfile(cred.user,name);notice("アカウントを作成しました。");}catch(e){showError(e);}};
-$("fLogin").onclick=async()=>{try{await signInWithEmailAndPassword(auth,$("fEmail").value.trim(),$("fPassword").value);notice("ログインしました。");}catch(e){showError(e);}};
-$("fLogout").onclick=()=>signOut(auth).catch(showError);
+$("fRegister").onclick=async()=>{try{const name=$("fName").value.trim().slice(0,30);if(!name)throw new Error("公開する表示名を入力してください。");const cred=auth.currentUser?{user:auth.currentUser}:await signInAnonymously(auth);await updateProfile(cred.user,{displayName:name});await ensureProfile(cred.user,name);notice("この端末でフレンド機能を開始しました。");}catch(e){showError(e);}};
 $("fSaveProfile").onclick=async()=>{try{requireAuth();const name=$("fEditName").value.trim().slice(0,30);if(!name)throw new Error("表示名を入力してください。");await setDoc(profileRef(currentUser.uid),{displayName:name,displayNameLower:name.toLowerCase(),updatedAt:serverTimestamp(),searchTerms:[...new Set(name.toLowerCase().split(/\s+/))]},{merge:true});await updateProfile(currentUser,{displayName:name});$("fCurrentName").textContent=name;notice("プロフィールを保存しました。");}catch(e){showError(e);}};
 $("fSearchBtn").onclick=()=>searchUsers().catch(showError);
 $("fTradeSend").onclick=async()=>{try{requireAuth();const to=$("fTradeFriend").value,cardNo=$("fTradeCard").value.trim(),message=$("fTradeMessage").value.trim();if(!to)throw new Error("フレンドを選択してください。");if(message.length>1000)throw new Error("相談文は1000文字以内にしてください。");await addDoc(collection(db,"tradeRequests"),{senderUid:currentUser.uid,recipientUid:to,status:"pending",cardNo:cardNo.slice(0,30),message,createdAt:serverTimestamp()});$("fTradeCard").value="";$("fTradeMessage").value="";notice("交換相談を送信しました。所持数は変更されていません。");await loadSocial();}catch(e){showError(e);}};
@@ -181,11 +177,12 @@ function scheduleSync(ids=null){
 if(firebaseConfigured){
  try{
   const app=initializeApp(firebaseConfig);auth=getAuth(app);db=getFirestore(app);
+  let anonymousSignInStarted=false;
   onAuthStateChanged(auth,async user=>{
    currentUser=user;
    $("fAuth").classList.toggle("fhidden",!!user);$("fAccount").classList.toggle("fhidden",!user);
-   if(user){try{const p=await ensureProfile(user);$("fCurrentName").textContent=p.displayName||"ユーザー";$("fCurrentEmail").textContent="ログイン中（メールアドレスは非公開）";$("fMyUid").textContent=user.uid;$("fEditName").value=p.displayName||"";await syncMyCards();await loadSocial();}catch(e){showError(e);}}
-   else{notice("ログインするとフレンド機能を利用できます。");friendCache=[];}
+   if(user){try{const p=await ensureProfile(user);$("fCurrentName").textContent=p.displayName||"ユーザー";$("fMyUid").textContent=user.uid;$("fEditName").value=p.displayName||"";await syncMyCards();await loadSocial();}catch(e){showError(e);}}
+   else{notice("匿名アカウントを準備しています…");friendCache=[];if(!anonymousSignInStarted){anonymousSignInStarted=true;signInAnonymously(auth).catch(showError);}}
   });
   const originalSet=Storage.prototype.setItem;
   Storage.prototype.setItem=function(k,v){
@@ -203,5 +200,5 @@ if(firebaseConfigured){
  }catch(e){showError(e);}
 }else{
  notice("Firebase設定が未入力です。firebase-config.js にWebアプリの設定値を入力すると利用できます。",true);
- ["fRegister","fLogin","fSearchBtn","fTradeSend","fSaveProfile"].forEach(id=>$(id).disabled=true);
+ ["fRegister","fSearchBtn","fTradeSend","fSaveProfile"].forEach(id=>$(id).disabled=true);
 }

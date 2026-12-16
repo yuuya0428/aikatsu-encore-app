@@ -2,8 +2,7 @@ import { firebaseConfig, firebaseConfigured } from "./firebase-config.js";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
 import {
   getAuth, onAuthStateChanged, createUserWithEmailAndPassword,
-  signInWithEmailAndPassword, GoogleAuthProvider, signInWithPopup,
-  signOut, updateProfile
+  signInWithEmailAndPassword, signOut, updateProfile
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 import {
   getFirestore, doc, setDoc, getDoc, collection, query, where,
@@ -40,11 +39,11 @@ panel.innerHTML = `
 <div class="frow" style="justify-content:space-between"><h2>フレンド</h2><button class="secondary" id="fRefresh">更新</button></div>
 <div id="fNotice" class="fnotice">Firebaseに接続していません。</div>
 <div id="fAuth">
-  <h3>アカウント登録・ログイン</h3>
+  <h3>メールアドレスで登録・ログイン</h3>
   <input id="fName" autocomplete="nickname" placeholder="公開する表示名（新規登録時）">
   <input id="fEmail" type="email" autocomplete="email" placeholder="メールアドレス" style="margin-top:8px">
-  <input id="fPassword" type="password" autocomplete="current-password" placeholder="パスワード（6文字以上）" style="margin-top:8px">
-  <div class="frow" style="margin-top:8px"><button id="fRegister">新規登録</button><button class="secondary" id="fLogin">ログイン</button><button class="secondary" id="fGoogle">Googleでログイン</button></div>
+  <input id="fPassword" type="password" autocomplete="current-password" placeholder="パスワード（6文字以上・Googleアカウント不要）" style="margin-top:8px">
+  <div class="frow" style="margin-top:8px"><button id="fRegister">新規登録</button><button class="secondary" id="fLogin">ログイン</button></div>
 </div>
 <div id="fAccount" class="fhidden">
   <div class="fcard"><b id="fCurrentName"></b><div class="fmuted" id="fCurrentEmail"></div><div class="fmuted">ユーザーID：<span id="fMyUid"></span>（ID検索でフレンド追加できます）</div><div class="frow" style="margin-top:8px"><input id="fEditName" placeholder="公開表示名"><button id="fSaveProfile">名前を保存</button><button class="secondary" id="fLogout">ログアウト</button></div></div>
@@ -160,7 +159,6 @@ panel.addEventListener("click",async e=>{
 $("fRefresh").onclick=()=>loadSocial().catch(showError);
 $("fRegister").onclick=async()=>{try{const cred=await createUserWithEmailAndPassword(auth,$("fEmail").value.trim(),$("fPassword").value);const name=$("fName").value.trim();if(name)await updateProfile(cred.user,{displayName:name});await ensureProfile(cred.user,name);notice("アカウントを作成しました。");}catch(e){showError(e);}};
 $("fLogin").onclick=async()=>{try{await signInWithEmailAndPassword(auth,$("fEmail").value.trim(),$("fPassword").value);notice("ログインしました。");}catch(e){showError(e);}};
-$("fGoogle").onclick=async()=>{try{await signInWithPopup(auth,new GoogleAuthProvider());notice("Googleでログインしました。");}catch(e){showError(e);}};
 $("fLogout").onclick=()=>signOut(auth).catch(showError);
 $("fSaveProfile").onclick=async()=>{try{requireAuth();const name=$("fEditName").value.trim().slice(0,30);if(!name)throw new Error("表示名を入力してください。");await setDoc(profileRef(currentUser.uid),{displayName:name,displayNameLower:name.toLowerCase(),updatedAt:serverTimestamp(),searchTerms:[...new Set(name.toLowerCase().split(/\s+/))]},{merge:true});await updateProfile(currentUser,{displayName:name});$("fCurrentName").textContent=name;notice("プロフィールを保存しました。");}catch(e){showError(e);}};
 $("fSearchBtn").onclick=()=>searchUsers().catch(showError);
@@ -205,5 +203,5 @@ if(firebaseConfigured){
  }catch(e){showError(e);}
 }else{
  notice("Firebase設定が未入力です。firebase-config.js にWebアプリの設定値を入力すると利用できます。",true);
- ["fRegister","fLogin","fGoogle","fSearchBtn","fTradeSend","fSaveProfile"].forEach(id=>$(id).disabled=true);
+ ["fRegister","fLogin","fSearchBtn","fTradeSend","fSaveProfile"].forEach(id=>$(id).disabled=true);
 }

@@ -44,9 +44,9 @@ panel.innerHTML = `
   <div class="frow" style="margin-top:8px"><button id="fRegister">匿名で開始</button></div>
 </div>
 <div id="fAccount" class="fhidden">
-  <div class="fcard"><b id="fCurrentName"></b><div class="fmuted">ユーザーID：<span id="fMyUid"></span>（ID検索でフレンド追加できます）</div><div class="frow" style="margin-top:8px"><input id="fEditName" placeholder="公開表示名"><button id="fSaveProfile">名前を保存</button></div></div>
+  <div class="fcard"><b id="fCurrentName"></b><div class="fmuted">ユーザーID：<span id="fMyUid"></span>（6桁の数字で検索できます）</div><div class="frow" style="margin-top:8px"><input id="fEditName" placeholder="公開表示名"><button id="fSaveProfile">名前を保存</button></div></div>
   <div class="fsection">
-    <h3>ユーザー検索</h3><div class="frow"><input id="fSearch" placeholder="表示名またはユーザーIDで検索"><button id="fSearchBtn">検索</button></div><div id="fSearchResults"></div>
+    <h3>ユーザー検索</h3><div class="frow"><input id="fSearch" placeholder="表示名または6桁の数字IDで検索"><button id="fSearchBtn">検索</button></div><div id="fSearchResults"></div>
   </div>
   <div class="fsection"><h3>フレンド申請</h3><div id="fIncoming"></div><div id="fOutgoing"></div><h3>フレンド一覧</h3><div id="fFriends"></div></div>
   <div class="fsection">
@@ -90,9 +90,27 @@ async function ensureProfile(user, displayName=""){
   if(!snap.exists()){
     await setDoc(ref,{uid:user.uid,displayName:name,displayNameLower:name.toLowerCase(),photoURL:user.photoURL||"",bio:"",searchTerms:[...new Set(name.toLowerCase().split(/\s+/))],createdAt:serverTimestamp(),updatedAt:serverTimestamp()});
   } else if(displayName && snap.data().displayName!==name){
-    await setDoc(ref,{displayName:name,displayNameLower:name.toLowerCase(),updatedAt:serverTimestamp(),searchTerms:[...new Set(name.toLowerCase().split(/\s+/))]},{merge:true});
+    const oldTerms=snap.data().searchTerms||[];
+    await setDoc(ref,{displayName:name,displayNameLower:name.toLowerCase(),updatedAt:serverTimestamp(),searchTerms:[...new Set([...oldTerms,...name.toLowerCase().split(/\s+/)])]},{merge:true});
   }
-  return (await getDoc(ref)).data();
+  let profile=(await getDoc(ref)).data();
+  let marker=(profile.searchTerms||[]).find(x=>/^id:\\d{6}$/.test(x));
+  if(!marker){
+    for(let attempt=0;attempt<12;attempt++){
+      const candidate=String(Math.floor(100000+Math.random()*900000));
+      const tag="id:"+candidate;
+      const taken=await getDocs(query(collection(db,"users"),where("searchTerms","array-contains",tag),limit(1)));
+      if(taken.empty){
+        const terms=profile.searchTerms||[];
+        await setDoc(ref,{searchTerms:[...new Set([...terms,tag])],updatedAt:serverTimestamp()},{merge:true});
+        marker=tag;
+        break;
+      }
+    }
+    if(!marker) throw new Error("数字IDを発行できませんでした。少し待って再試行してください。");
+    profile=(await getDoc(ref)).data();
+  }
+  return {...profile,shortId:marker.slice(3)};
 }
 async function publishCards(ids=null){
   requireAuth();
@@ -133,15 +151,21 @@ async function loadSocial(){
 }
 async function searchUsers(){
   requireAuth();const term=$("fSearch").value.trim();
-  if(term.length<1){$("fSearchResults").innerHTML='<div class="fmuted">表示名を入力してください。</div>';return;}
+  if(term.length<1){$("fSearchResults").innerHTML='<div class="fmuted">表示名または6桁の数字IDを入力してください。</div>';return;}
   const lower=term.toLowerCase();
-  const q=query(collection(db,"users"),orderBy("displayNameLower"),where("displayNameLower",">=",lower),where("displayNameLower","<=",lower+"\uf8ff"),limit(15));
-  let docs=(await getDocs(q)).docs.map(d=>d.data());
+  let docs=[];
+  if(/^\\d{6}$/.test(term)){
+    const byId=await getDocs(query(collection(db,"users"),where("searchTerms","array-contains","id:"+term),limit(5)));
+    docs=byId.docs.map(d=>d.data());
+  }else{
+    const q=query(collection(db,"users"),orderBy("displayNameLower"),where("displayNameLower",">=",lower),where("displayNameLower","<=",lower+"\\uf8ff"),limit(15));
+    docs=(await getDocs(q)).docs.map(d=>d.data());
+  }
   if(term.length>=20){const exact=await getDoc(profileRef(term));if(exact.exists()&&!docs.some(p=>p.uid===term))docs.push(exact.data());}
   docs=docs.filter(p=>p.uid!==currentUser.uid);
   const [sent,received]=await Promise.all([getRequests("senderUid",currentUser.uid),getRequests("recipientUid",currentUser.uid)]);
   const known=new Set([...sent,...received].filter(x=>["pending","accepted"].includes(x.status)).map(x=>x.senderUid===currentUser.uid?x.recipientUid:x.senderUid));
-  $("fSearchResults").innerHTML=docs.length?docs.map(p=>'<div class="fcard"><b>'+esc(p.displayName||"ユーザー")+'</b><div class="fmuted">'+esc(p.bio||"")+'</div>'+(known.has(p.uid)?'<div class="fstatus">申請済み、またはフレンドです</div>':'<button data-f-add="'+esc(p.uid)+'">フレンド申請</button>')+'</div>').join(""):'<div class="fmuted">ユーザーが見つかりません。</div>';
+  $("fSearchResults").innerHTML=docs.length?docs.map(p=>{const id=(p.searchTerms||[]).find(x=>/^id:\\d{6}$/.test(x))?.slice(3)||"未発行";return '<div class="fcard"><b>'+esc(p.displayName||"ユーザー")+'</b><div class="fmuted">ユーザーID：'+esc(id)+'</div><div class="fmuted">'+esc(p.bio||"")+'</div>'+(known.has(p.uid)?'<div class="fstatus">申請済み、またはフレンドです</div>':'<button data-f-add="'+esc(p.uid)+'">フレンド申請</button>')+'</div>';}).join(""):'<div class="fmuted">ユーザーが見つかりません。</div>';
 }
 panel.addEventListener("click",async e=>{
  const b=e.target.closest("button");if(!b||busy)return;busy=true;b.disabled=true;
@@ -193,7 +217,7 @@ if(firebaseConfigured){
      $("fAuth").classList.add("fhidden");
      $("fAccount").classList.remove("fhidden");
      $("fCurrentName").textContent=p.displayName||"ユーザー";
-     $("fMyUid").textContent=user.uid;
+     $("fMyUid").textContent=p.shortId;
      $("fEditName").value=p.displayName||"";
      await syncMyCards();
      await loadSocial();

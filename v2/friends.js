@@ -44,7 +44,8 @@ panel.innerHTML = `
   <div class="frow" style="margin-top:8px"><button id="fRegister">匿名で開始</button></div>
 </div>
 <div id="fAccount" class="fhidden">
-  <div class="fcard"><b id="fCurrentName"></b><div class="fmuted">ユーザーID：<span id="fMyUid"></span>（6桁の数字で検索できます）</div><div class="frow" style="margin-top:8px"><input id="fEditName" placeholder="公開表示名"><button id="fSaveProfile">名前を保存</button></div></div>
+  <div class="fcard"><b id="fCurrentName"></b><div class="frow" style="margin-top:6px"><div class="fmuted">ユーザーID：<b id="fMyUid"></b></div><button type="button" class="secondary" id="fCopyUid">IDをコピー</button></div><div class="frow" style="margin-top:8px"><input id="fEditName" placeholder="公開表示名"><button id="fSaveProfile">名前を保存</button></div></div>
+  <div class="fsection"><h3>カード情報の同期</h3><div class="fmuted">この端末のカード所持情報を、フレンドに公開する一覧へ全件反映します。</div><div class="frow" style="margin-top:8px"><button type="button" id="fSyncCards">カードを全件再同期</button><span id="fSyncCount" class="fmuted" aria-live="polite"></span></div></div>
   <div class="fsection">
     <h3>ユーザー検索</h3><div class="frow"><input id="fSearch" placeholder="表示名または6桁の数字IDで検索"><button id="fSearchBtn">検索</button></div><div id="fSearchResults"></div>
   </div>
@@ -114,15 +115,18 @@ async function ensureProfile(user, displayName=""){
 }
 async function publishCards(ids=null){
   requireAuth();
-  const cards=cardList().filter(c=>!ids||ids.includes(String(c.id))), own=localState(), batch=writeBatch(db);
-  let n=0;
+  const all=cardList();
+  if(!all.length) throw new Error("カード一覧を読み込めません。カード画面を一度開いてから再試行してください。");
+  const cards=ids?all.filter(c=>ids.includes(String(c.id))):all;
+  const own=localState();
+  let n=0, batch=writeBatch(db), inBatch=0;
   for(const c of cards){
     const v=own[c.id]||{}, ref=doc(db,"cardCollections",currentUser.uid,"cards",String(c.id).replaceAll("/","_"));
     batch.set(ref,{cardId:String(c.id),cardNo:String(c.no||c.id),name:String(c.name||""),brand:String(c.brand||""),type:String(c.type||""),category:String(c.category||""),rarity:String(c.rarity||""),have:Math.max(0,Math.min(9999,Number(v.have)||0)),want:v.want===true,updatedAt:serverTimestamp()});
-    n++;
-    if(n%450===0) await batch.commit();
+    n++;inBatch++;
+    if(inBatch===400){await batch.commit();batch=writeBatch(db);inBatch=0;}
   }
-  if(n%450!==0) await batch.commit();
+  if(inBatch) await batch.commit();
   return n;
 }
 async function getRequests(field,uid,coll="friendRequests"){

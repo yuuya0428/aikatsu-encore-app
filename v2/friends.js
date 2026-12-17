@@ -40,6 +40,9 @@ panel.innerHTML = `
 #friendsView .fshare-card .fshare-name{font-size:12px;font-weight:700;margin-top:5px}
 #friendsView .fshare-card .fshare-meta{font-size:10px;color:var(--muted)}
 #friendsView .fshare-card .fshare-count{font-size:11px;margin-top:3px}
+#friendsView .fshared-controls{display:grid;gap:8px;margin:10px 0}
+#friendsView .fshared-controls select{flex:1;min-width:0;padding:10px;border:1px solid var(--line);border-radius:12px;background:var(--surface2);color:var(--text)}
+#friendsView .fshare-card.is-unowned img{opacity:.38;filter:grayscale(.35)}
 </style>
 <div class="frow" style="justify-content:space-between"><h2>フレンド</h2><button class="secondary" id="fRefresh">更新</button></div>
 <div id="fNotice" class="fnotice">Firebaseに接続していません。</div>
@@ -164,6 +167,36 @@ async function loadSocial(){
   const trades=[...tradeSent,...tradeReceived].sort((a,b)=>(b.createdAt?.seconds||0)-(a.createdAt?.seconds||0));
   $("fTrades").innerHTML=trades.length?trades.map(x=>'<div class="fcard"><b>'+esc(x.cardNo||"カード交換相談")+'</b><div class="fmuted">'+(x.senderUid===currentUser.uid?"自分から":"相手から")+' ・ '+esc(x.status)+'</div><div>'+esc(x.message||"")+'</div>'+(x.status==="pending"?'<div class="frow">'+(x.recipientUid===currentUser.uid?'<button data-t-accept="'+x.id+'">相談を受ける</button><button class="secondary" data-t-decline="'+x.id+'">辞退</button>':'<button class="secondary" data-t-cancel="'+x.id+'">取り消す</button>')+'</div>':'')+'</div>').join(""):'<div class="fmuted">交換相談はまだありません。</div>';
 }
+const sharedViews=new Map();
+const sharedFilters=new Map();
+function renderSharedView(uid){
+ const view=sharedViews.get(uid); if(!view)return;
+ const {docs,canonical}=view;
+ const f=sharedFilters.get(uid)||{kind:"normal",owned:"all",series:"all",rarity:"all",q:""};
+ const visible=docs.filter(x=>{
+  const c=canonical.get(String(x.cardId)); if(!c)return false;
+  const owned=Number(x.have)>0;
+  return (f.kind==="all"||(f.kind==="parallel"?c.parallel===true:c.parallel!==true))
+   &&(f.owned==="all"||(f.owned==="owned"?owned:!owned))
+   &&(f.series==="all"||(f.series==="1"?String(c.no).startsWith("E1-"):String(c.no).startsWith("E2-")))
+   &&(f.rarity==="all"||String(c.rarity)===f.rarity)
+   &&(!f.q||[c.no,c.name,c.brand,c.category,c.type].join(" ").toLowerCase().includes(f.q.toLowerCase()));
+ });
+ const el=$("fCards-"+uid); if(!el)return;
+ const rarities=[...new Set([...canonical.values()].map(c=>String(c.rarity||"")).filter(Boolean))].sort();
+ el.innerHTML='<div class="fshared-controls">'
+ +'<input data-shared-q placeholder="カード番号・カード名・ブランドで検索" value="'+esc(f.q)+'">'
+ +'<div class="frow"><select data-shared-series><option value="all">弾：全て</option><option value="1">1弾</option><option value="2">2弾</option></select><select data-shared-rarity><option value="all">レアリティ：全て</option>'+rarities.map(x=>'<option value="'+esc(x)+'">'+esc(x)+'</option>').join("")+'</select></div>'
+ +'<div class="frow"><button type="button" data-shared-kind="normal" class="'+(f.kind==="normal"?"":"secondary")+'">通常</button><button type="button" data-shared-kind="parallel" class="'+(f.kind==="parallel"?"":"secondary")+'">パラレル</button><button type="button" data-shared-kind="all" class="'+(f.kind==="all"?"":"secondary")+'">すべて</button></div>'
+ +'<div class="frow"><button type="button" data-shared-owned="unowned" class="'+(f.owned==="unowned"?"":"secondary")+'">未所持だけ</button><button type="button" data-shared-owned="owned" class="'+(f.owned==="owned"?"":"secondary")+'">所持だけ</button><button type="button" data-shared-owned="all" class="'+(f.owned==="all"?"":"secondary")+'">全て</button></div></div>'
+ +'<div class="fmuted">該当カード：'+visible.length+'枚</div>'
+ +(visible.length?'<div class="fshare-grid">'+visible.map(x=>{
+  const c=canonical.get(String(x.cardId)),img=sharedCardImageUrl(c),owned=Number(x.have)>0;
+  return '<div class="fshare-card '+(owned?'is-owned':'is-unowned')+'"><img loading="lazy" decoding="async" src="'+esc(img)+'" alt="'+esc(c.no)+' '+esc(c.name)+'" onerror="sharedCardImageError(this,&#39;'+esc(c.no)+'&#39;,&#39;'+esc(c.rarity)+'&#39;,'+(c.parallel?'true':'false')+')"><div class="fshare-name">'+esc(c.no)+' '+esc(c.name)+'</div><div class="fshare-meta">'+esc(c.rarity)+(c.parallel?' ・ PARALLEL':'')+' ・ '+esc(c.category)+' ・ '+esc(c.brand)+'</div><div class="fshare-count">'+(owned?'所持 ×'+Number(x.have):'未所持')+'</div></div>';
+ }).join("")+'</div>':'<div class="fmuted">条件に合うカードがありません。</div>');
+ const series=el.querySelector("[data-shared-series]"),rarity=el.querySelector("[data-shared-rarity]");
+ if(series)series.value=f.series;if(rarity)rarity.value=f.rarity;
+}
 async function searchUsers(){
   requireAuth();const term=$("fSearch").value.trim();
   if(term.length<1){$("fSearchResults").innerHTML='<div class="fmuted">表示名または6桁の数字IDを入力してください。</div>';return;}
@@ -182,6 +215,28 @@ async function searchUsers(){
   const known=new Set([...sent,...received].filter(x=>["pending","accepted"].includes(x.status)).map(x=>x.senderUid===currentUser.uid?x.recipientUid:x.senderUid));
   $("fSearchResults").innerHTML=docs.length?docs.map(p=>{const id=(p.searchTerms||[]).find(x=>/^id:\d{6}$/.test(x))?.slice(3)||"未発行";return '<div class="fcard"><b>'+esc(p.displayName||"ユーザー")+'</b><div class="fmuted">ユーザーID：'+esc(id)+'</div><div class="fmuted">'+esc(p.bio||"")+'</div>'+(known.has(p.uid)?'<div class="fstatus">申請済み、またはフレンドです</div>':'<button data-f-add="'+esc(p.uid)+'">フレンド申請</button>')+'</div>';}).join(""):'<div class="fmuted">ユーザーが見つかりません。</div>';
 }
+panel.addEventListener("input",e=>{
+ const el=e.target.closest("[data-shared-q]");if(!el)return;
+ const card=el.closest("[id^='fCards-']");if(!card)return;
+ const uid=card.id.slice(7),f=sharedFilters.get(uid);if(!f)return;
+ f.q=el.value;renderSharedView(uid);
+ const next=$( "fCards-"+uid)?.querySelector("[data-shared-q]");if(next){next.focus();next.setSelectionRange(f.q.length,f.q.length);}
+});
+panel.addEventListener("change",e=>{
+ const card=e.target.closest("[id^='fCards-']");if(!card)return;
+ const uid=card.id.slice(7),f=sharedFilters.get(uid);if(!f)return;
+ if(e.target.matches("[data-shared-series]"))f.series=e.target.value;
+ if(e.target.matches("[data-shared-rarity]"))f.rarity=e.target.value;
+ renderSharedView(uid);
+});
+panel.addEventListener("click",e=>{
+ const btn=e.target.closest("[data-shared-kind],[data-shared-owned]");if(!btn)return;
+ const card=btn.closest("[id^='fCards-']");if(!card)return;
+ const uid=card.id.slice(7),f=sharedFilters.get(uid);if(!f)return;
+ if(btn.dataset.sharedKind)f.kind=btn.dataset.sharedKind;
+ if(btn.dataset.sharedOwned)f.owned=btn.dataset.sharedOwned;
+ renderSharedView(uid);
+});
 panel.addEventListener("click",async e=>{
  const b=e.target.closest("button");if(!b||busy)return;busy=true;b.disabled=true;
  try{
@@ -193,12 +248,9 @@ panel.addEventListener("click",async e=>{
    const q=query(collection(db,"cardCollections",d.fView,"cards"),orderBy("cardNo"));
    const docs=(await getDocs(q)).docs.map(x=>x.data());
    const canonical=new Map(cardList().filter(c=>!isPromo(c)).map(c=>[String(c.id),c]));
-   const visible=docs.filter(x=>canonical.has(String(x.cardId)));
-   const el=$("fCards-"+d.fView);
-   if(el)el.innerHTML=visible.length?'<div class="fmuted">通常カード：'+visible.length+'枚（プロモは非表示）</div><div class="fshare-grid">'+visible.map(x=>{
-    const c=canonical.get(String(x.cardId)),img=sharedCardImageUrl(c);
-    return '<div class="fshare-card"><img loading="lazy" decoding="async" src="'+esc(img)+'" alt="'+esc(c.no)+' '+esc(c.name)+'" onerror="sharedCardImageError(this,&#39;'+esc(c.no)+'&#39;,&#39;'+esc(c.rarity)+'&#39;,'+(c.parallel?'true':'false')+')"><div class="fshare-name">'+esc(c.no)+' '+esc(c.name)+'</div><div class="fshare-meta">'+esc(c.rarity)+(c.parallel?' ・ PARALLEL':'')+' ・ '+esc(c.category)+' ・ '+esc(c.brand)+'</div><div class="fshare-count">'+(Number(x.have)>0?'所持 ×'+Number(x.have):'未所持')+'</div></div>';
-   }).join('')+'</div>':'<div class="fmuted">公開カードはまだありません。</div>';
+   sharedViews.set(d.fView,{docs,canonical});
+   sharedFilters.set(d.fView,{kind:"normal",owned:"all",series:"all",rarity:"all",q:""});
+   renderSharedView(d.fView);
   }
   else if(d.tAccept||d.tDecline||d.tCancel){const id=d.tAccept||d.tDecline||d.tCancel;const status=d.tAccept?"accepted":d.tDecline?"declined":"cancelled";await updateDoc(doc(db,"tradeRequests",id),{status,updatedAt:serverTimestamp()});await loadSocial();notice("交換相談を更新しました。カード所持数は変更されません。");}
  }catch(err){showError(err);}finally{busy=false;b.disabled=false;}

@@ -34,6 +34,12 @@ panel.innerHTML = `
 #friendsView .fnotice{padding:11px;border-radius:12px;background:var(--pink2);font-size:12px;margin:10px 0}
 #friendsView .fhidden{display:none}
 #friendsView .fsection{border-top:1px solid var(--line);margin-top:16px;padding-top:12px}
+#friendsView .fshare-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-top:8px}
+#friendsView .fshare-card{min-width:0;border:1px solid var(--line);border-radius:12px;padding:7px;background:var(--surface)}
+#friendsView .fshare-card img{width:100%;aspect-ratio:3/4;object-fit:contain;border-radius:8px;background:var(--surface2)}
+#friendsView .fshare-card .fshare-name{font-size:12px;font-weight:700;margin-top:5px}
+#friendsView .fshare-card .fshare-meta{font-size:10px;color:var(--muted)}
+#friendsView .fshare-card .fshare-count{font-size:11px;margin-top:3px}
 </style>
 <div class="frow" style="justify-content:space-between"><h2>フレンド</h2><button class="secondary" id="fRefresh">更新</button></div>
 <div id="fNotice" class="fnotice">Firebaseに接続していません。</div>
@@ -178,11 +184,23 @@ panel.addEventListener("click",async e=>{
   if(d.fSearchBtn!==undefined) await searchUsers();
   else if(d.fAdd){await addDoc(collection(db,"friendRequests"),{senderUid:currentUser.uid,recipientUid:d.fAdd,status:"pending",createdAt:serverTimestamp()});notice("フレンド申請を送信しました。");await loadSocial();}
   else if(d.fAccept||d.fReject||d.fCancel){const id=d.fAccept||d.fReject||d.fCancel;const status=d.fAccept?"accepted":d.fReject?"rejected":"cancelled";await updateDoc(doc(db,"friendRequests",id),{status,updatedAt:serverTimestamp()});await loadSocial();notice("申請を更新しました。");}
-  else if(d.fView){const q=query(collection(db,"cardCollections",d.fView,"cards"),orderBy("cardNo"));const docs=(await getDocs(q)).docs.map(x=>x.data());const el=$("fCards-"+d.fView);if(el)el.innerHTML=docs.length?'<div class="fmuted">公開カード：'+docs.filter(x=>x.have>0).length+'種類所持</div>'+docs.filter(x=>x.have>0).map(x=>'<div class="fmuted">'+esc(x.cardNo)+' '+esc(x.name)+' ×'+Number(x.have)+'</div>').join(""):'<div class="fmuted">公開カードはまだありません。</div>';}
+  else if(d.fView){
+   const q=query(collection(db,"cardCollections",d.fView,"cards"),orderBy("cardNo"));
+   const docs=(await getDocs(q)).docs.map(x=>x.data());
+   const canonical=new Map(cardList().filter(c=>!isPromo(c)).map(c=>[String(c.id),c]));
+   const visible=docs.filter(x=>canonical.has(String(x.cardId)));
+   const el=$("fCards-"+d.fView);
+   if(el)el.innerHTML=visible.length?'<div class="fmuted">通常カード：'+visible.length+'枚（プロモは非表示）</div><div class="fshare-grid">'+visible.map(x=>{
+    const c=canonical.get(String(x.cardId)),img=sharedCardImageUrl(c);
+    return '<div class="fshare-card"><img loading="lazy" decoding="async" src="'+esc(img)+'" alt="'+esc(c.no)+' '+esc(c.name)+'" onerror="sharedCardImageError(this,&#39;'+esc(c.no)+'&#39;,&#39;'+esc(c.rarity)+'&#39;,'+(c.parallel?'true':'false')+')"><div class="fshare-name">'+esc(c.no)+' '+esc(c.name)+'</div><div class="fshare-meta">'+esc(c.rarity)+(c.parallel?' ・ PARALLEL':'')+' ・ '+esc(c.category)+' ・ '+esc(c.brand)+'</div><div class="fshare-count">'+(Number(x.have)>0?'所持 ×'+Number(x.have):'未所持')+'</div></div>';
+   }).join('')+'</div>':'<div class="fmuted">公開カードはまだありません。</div>';
+  }
   else if(d.tAccept||d.tDecline||d.tCancel){const id=d.tAccept||d.tDecline||d.tCancel;const status=d.tAccept?"accepted":d.tDecline?"declined":"cancelled";await updateDoc(doc(db,"tradeRequests",id),{status,updatedAt:serverTimestamp()});await loadSocial();notice("交換相談を更新しました。カード所持数は変更されません。");}
  }catch(err){showError(err);}finally{busy=false;b.disabled=false;}
 });
 $("fRefresh").onclick=()=>loadSocial().catch(showError);
+$("fSyncCards").onclick=async()=>{const b=$("fSyncCards");try{requireAuth();b.disabled=true;$("fSyncCount").textContent="同期中…";const n=await publishCards();$("fSyncCount").textContent=n+"枚を同期しました";notice("通常カードを全件再同期しました（"+n+"枚）。プロモは公開していません。");}catch(e){showError(e);$("fSyncCount").textContent="同期に失敗しました";}finally{b.disabled=false;}};
+$("fCopyUid").onclick=async()=>{try{const id=$("fMyUid").textContent;if(!id)throw new Error("ユーザーIDがありません。");await navigator.clipboard.writeText(id);notice("6桁のユーザーIDをコピーしました。");}catch(e){notice("コピーできませんでした。IDを長押ししてコピーしてください。",true);}};
 $("fRegister").onclick=async()=>{try{const name=$("fName").value.trim().slice(0,30);if(!name)throw new Error("公開する表示名を入力してください。");const cred=auth.currentUser?{user:auth.currentUser}:await signInAnonymously(auth);currentUser=cred.user;await updateProfile(cred.user,{displayName:name});const p=await ensureProfile(cred.user,name);$("fAuth").classList.add("fhidden");$("fAccount").classList.remove("fhidden");$("fCurrentName").textContent=p.displayName||name;$("fMyUid").textContent=p.shortId;$("fEditName").value=p.displayName||name;notice("フレンド機能を開始しました。6桁の数字IDを発行しました。");await syncMyCards();await loadSocial();}catch(e){showError(e);}};
 $("fSaveProfile").onclick=async()=>{try{requireAuth();const name=$("fEditName").value.trim().slice(0,30);if(!name)throw new Error("表示名を入力してください。");const existing=(await getDoc(profileRef(currentUser.uid))).data()||{};const idTerms=(existing.searchTerms||[]).filter(x=>/^id:[0-9]{6}$/.test(x));await setDoc(profileRef(currentUser.uid),{displayName:name,displayNameLower:name.toLowerCase(),updatedAt:serverTimestamp(),searchTerms:[...new Set([...name.toLowerCase().split(/\s+/),...idTerms])]},{merge:true});await updateProfile(currentUser,{displayName:name});$("fCurrentName").textContent=name;notice("プロフィールを保存しました。");}catch(e){showError(e);}};
 $("fSearchBtn").onclick=()=>searchUsers().catch(showError);

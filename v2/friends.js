@@ -90,6 +90,11 @@ function showError(e){ console.error(e); notice(e?.message || "処理に失敗�
 function requireAuth(){ if(!currentUser) throw new Error("先にログインしてください。"); }
 function localState(){ try{return JSON.parse(localStorage.getItem(stateKey)||"{}")||{};}catch{return{};} }
 function cardList(){ return window.__binderAPI?.cards || []; }
+function isPromo(c){ return c?.promo===true || c?.isPromo===true || c?.kind==="promo"; }
+function normalCardImageUrl(no,rarity){ return "https://raw.githubusercontent.com/min-poke/cardlist-aikatsu-encore/main/images/cards/"+encodeURIComponent(no+"_"+rarity)+".webp"; }
+function sharedCardImageUrl(c){ return c.parallel ? "https://raw.githubusercontent.com/min-poke/cardlist-aikatsu-encore/main/images/cards/"+encodeURIComponent(c.no+"_"+c.rarity+"_p1")+".webp" : normalCardImageUrl(c.no,c.rarity); }
+function sharedCardImageError(img,no,rarity,parallel){ if(parallel && img.dataset.fallback!=="1"){img.dataset.fallback="1";img.src=normalCardImageUrl(no,rarity);return;} img.style.display="none"; }
+window.sharedCardImageError=sharedCardImageError;
 function profileRef(uid){ return doc(db,"users",uid); }
 async function ensureProfile(user, displayName=""){
   const ref=profileRef(user.uid), snap=await getDoc(ref);
@@ -120,20 +125,20 @@ async function ensureProfile(user, displayName=""){
   return {...profile,shortId:marker.slice(3)};
 }
 async function publishCards(ids=null){
-  requireAuth();
-  const all=cardList();
-  if(!all.length) throw new Error("カード一覧を読み込めません。カード画面を一度開いてから再試行してください。");
-  const cards=ids?all.filter(c=>ids.includes(String(c.id))):all;
-  const own=localState();
-  let n=0, batch=writeBatch(db), inBatch=0;
-  for(const c of cards){
-    const v=own[c.id]||{}, ref=doc(db,"cardCollections",currentUser.uid,"cards",String(c.id).replaceAll("/","_"));
-    batch.set(ref,{cardId:String(c.id),cardNo:String(c.no||c.id),name:String(c.name||""),brand:String(c.brand||""),type:String(c.type||""),category:String(c.category||""),rarity:String(c.rarity||""),have:Math.max(0,Math.min(9999,Number(v.have)||0)),want:v.want===true,updatedAt:serverTimestamp()});
-    n++;inBatch++;
-    if(inBatch===400){await batch.commit();batch=writeBatch(db);inBatch=0;}
-  }
-  if(inBatch) await batch.commit();
-  return n;
+ requireAuth();
+ const all=cardList();
+ if(!all.length) throw new Error("カード一覧を読み込めません。カード画面を一度開いてから再試行してください。");
+ const normal=all.filter(c=>!isPromo(c)); const normalIds=new Set(normal.map(c=>String(c.id)));
+ const selected=ids===null?normal:all.filter(c=>ids.includes(String(c.id))&&!isPromo(c)); const own=localState();
+ let n=0,batch=writeBatch(db),inBatch=0;
+ for(const c of selected){const v=own[c.id]||{},ref=doc(db,"cardCollections",currentUser.uid,"cards",String(c.id).replaceAll("/","_"));
+ batch.set(ref,{cardId:String(c.id),cardNo:String(c.no||c.id),name:String(c.name||""),brand:String(c.brand||""),type:String(c.type||""),category:String(c.category||""),rarity:String(c.rarity||""),parallel:c.parallel===true,have:Math.max(0,Math.min(9999,Number(v.have)||0)),want:v.want===true,updatedAt:serverTimestamp()});n++;inBatch++;
+ if(inBatch===400){await batch.commit();batch=writeBatch(db);inBatch=0;}}
+ const removeRefs=[];
+ if(ids===null){const existing=await getDocs(collection(db,"cardCollections",currentUser.uid,"cards"));existing.docs.forEach(d=>{if(!normalIds.has(String(d.data().cardId)))removeRefs.push(d.ref);});}
+ else{for(const id of ids){if(!normalIds.has(String(id)))removeRefs.push(doc(db,"cardCollections",currentUser.uid,"cards",String(id).replaceAll("/","_")));}}
+ for(const ref of removeRefs){batch.delete(ref);inBatch++;if(inBatch===400){await batch.commit();batch=writeBatch(db);inBatch=0;}}
+ if(inBatch)await batch.commit();return n;
 }
 async function getRequests(field,uid,coll="friendRequests"){
   const q=query(collection(db,coll),where(field,"==",uid),limit(50));
